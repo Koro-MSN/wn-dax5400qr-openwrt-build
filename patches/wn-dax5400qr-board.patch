@@ -1,0 +1,618 @@
+diff --git a/package/boot/uboot-tools/uboot-envtools/files/qualcommax_ipq50xx b/package/boot/uboot-tools/uboot-envtools/files/qualcommax_ipq50xx
+index 759cb1c..9648107 100644
+--- a/package/boot/uboot-tools/uboot-envtools/files/qualcommax_ipq50xx
++++ b/package/boot/uboot-tools/uboot-envtools/files/qualcommax_ipq50xx
+@@ -16,6 +16,7 @@ elecom,wrc-x3000gst2|\
+ glinet,gl-x2000|\
+ h3c,magic-bx54-eu|\
+ iodata,wn-dax3000gr|\
++iodata,wn-dax5400qr|\
+ mercusys,mr80x-v2|\
+ netgear,wax630e|\
+ tplink,re700x|\
+diff --git a/package/firmware/ipq-wifi/Makefile b/package/firmware/ipq-wifi/Makefile
+index 01d8412..d27977f 100644
+--- a/package/firmware/ipq-wifi/Makefile
++++ b/package/firmware/ipq-wifi/Makefile
+@@ -70,6 +70,7 @@ ALLWIFIBOARDS:= \
+ 	huawei_ap4050dn \
+ 	ignitenet_ss-w2-ac2600 \
+ 	iodata_wn-dax3000gr \
++	iodata_wn-dax5400qr \
+ 	jdcloud_re-cs-02 \
+ 	jdcloud_re-ss-01 \
+ 	link_nn6000 \
+@@ -308,6 +309,7 @@ $(eval $(call generate-ipq-wifi-package,h3c_magic-rc3000-v3,H3C Magic RC3000 v3)
+ $(eval $(call generate-ipq-wifi-package,huawei_ap4050dn,Huawei AP4050DN))
+ $(eval $(call generate-ipq-wifi-package,ignitenet_ss-w2-ac2600,Ignitenet SS-W2-AC2600))
+ $(eval $(call generate-ipq-wifi-package,iodata_wn-dax3000gr,I-O DATA WN-DAX3000GR))
++$(eval $(call generate-ipq-wifi-package,iodata_wn-dax5400qr,I-O DATA WN-DAX5400QR))
+ $(eval $(call generate-ipq-wifi-package,jdcloud_re-cs-02,JDCloud RE-CS-02))
+ $(eval $(call generate-ipq-wifi-package,jdcloud_re-ss-01,JDCloud RE-SS-01))
+ $(eval $(call generate-ipq-wifi-package,link_nn6000,Link NN6000))
+diff --git a/package/nss/nss-tools/files/nss-dwmac.defaults b/package/nss/nss-tools/files/nss-dwmac.defaults
+index 4a49586..c587ddf 100644
+--- a/package/nss/nss-tools/files/nss-dwmac.defaults
++++ b/package/nss/nss-tools/files/nss-dwmac.defaults
+@@ -313,6 +313,24 @@ nss_dwmac_board_defaults() {
+ 		# down port is a dead port in the fabric, not just a dark PHY.
+ 		keep_ports='wan lan1 lan2 lan3 lan4'
+ 		;;
++	iodata,wn-dax5400qr)
++		# UNTESTED. The SPNMX56/AX6000 layout: the QCA8337 hangs off
++		# GMAC0 through the switch's own PHY 4 (port 5 = CPU,
++		# PHY-to-PHY gmii), 1-4 = lan1-4 (PHY 0-3), switch at MDIO
++		# address 0x18. WAN is an RTL8221B 2.5G PHY on GMAC1, netdev
++		# 'wan' = phys_if 1. No VTU: the switch carries LAN only.
++		# Added 2026-12-11 for the WN-DAX5400QR NSS build; the dsa
++		# topology is the default for qca8k, this entry is the
++		# vlan-trunk fallback.
++		fw_mask='0x3'
++		trunk='eth0'
++		trunk_if='0'
++		extra_ports='1:wan'
++		wan_on_trunk=0
++		switch_dev='90000.mdio-1:18'
++		switch_args='cpu_port=255 ports=0x3e wake_phys=90000.mdio-1:00,90000.mdio-1:01,90000.mdio-1:02,90000.mdio-1:03,90000.mdio-1:04'
++		vtu=''
++		;;
+ 	*)
+ 		return 1
+ 		;;
+diff --git a/target/linux/qualcommax/dts/ipq5018-wn-dax5400qr.dts b/target/linux/qualcommax/dts/ipq5018-wn-dax5400qr.dts
+new file mode 100644
+index 0000000..ee9375c
+--- /dev/null
++++ b/target/linux/qualcommax/dts/ipq5018-wn-dax5400qr.dts
+@@ -0,0 +1,449 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
++
++/dts-v1/;
++
++#include "ipq5018.dtsi"
++#include "ipq5018-ess.dtsi"
++#include "ipq5018-nss.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++
++/ {
++	model = "I-O DATA WN-DAX5400QR";
++	compatible = "iodata,wn-dax5400qr", "qcom,ipq5018";
++
++	aliases {
++		serial0 = &blsp1_uart1;
++		led-boot = &led_status_green;
++		led-failsafe = &led_status_orange;
++		led-upgrade = &led_status_green;
++		label-mac-device = <&gmac0>;
++	};
++
++	chosen {
++		bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=2M";
++		stdout-path = "serial0:115200n8";
++	};
++
++	keys {
++		compatible = "gpio-keys";
++		pinctrl-0 = <&button_pins>;
++		pinctrl-names = "default";
++
++		/* on--off */
++		switch-led-off {
++			label = "led-off";
++			gpios = <&tlmm 12 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_0>;
++			linux,input-type = <EV_SW>;
++		};
++
++		button-reset {
++			label = "reset";
++			gpios = <&tlmm 19 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_RESTART>;
++		};
++
++		button-wps {
++			label = "wps";
++			gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_WPS_BUTTON>;
++		};
++
++		/* auto--ap--repeater */
++		switch-ap {
++			label = "ap";
++			gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_2>;
++			linux,input-type = <EV_SW>;
++		};
++
++		switch-repeater {
++			label = "repeater";
++			gpios = <&tlmm 45 GPIO_ACTIVE_LOW>;
++			linux,code = <BTN_1>;
++			linux,input-type = <EV_SW>;
++		};
++	};
++
++	leds {
++		compatible = "gpio-leds";
++		pinctrl-0 = <&led_pins>;
++		pinctrl-names = "default";
++
++		led-0 {
++			gpios = <&tlmm 13 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_WPS;
++		};
++
++		led-1 {
++			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_POWER;
++			default-state = "on";
++		};
++
++		led-2 {
++			gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_WAN_ONLINE;
++		};
++
++		led-3 {
++			gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_GREEN>;
++			function = "router";
++		};
++
++		led_status_green: led-4 {
++			gpios = <&tlmm 26 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_GREEN>;
++			function = LED_FUNCTION_STATUS;
++		};
++
++		led_status_orange: led-5 {
++			gpios = <&tlmm 28 GPIO_ACTIVE_HIGH>;
++			color = <LED_COLOR_ID_ORANGE>;
++			function = LED_FUNCTION_STATUS;
++		};
++	};
++};
++
++&sleep_clk {
++	clock-frequency = <32000>;
++};
++
++&xo_board_clk {
++	clock-div = <4>;
++	clock-mult = <1>;
++};
++
++&blsp1_uart1 {
++	status = "okay";
++
++	pinctrl-0 = <&serial_0_pins>;
++	pinctrl-names = "default";
++};
++
++&prng {
++	status = "okay";
++};
++
++&qfprom {
++	status = "okay";
++};
++
++&qpic_bam {
++	status = "okay";
++};
++
++&qpic_nand {
++	pinctrl-0 = <&qpic_pins>;
++	pinctrl-names = "default";
++	status = "okay";
++
++	flash@0 {
++		compatible = "spi-nand";
++		reg = <0>;
++		nand-ecc-engine = <&qpic_nand>;
++
++		/* strength=8 breaks NAND I/O, use 4 instead */
++		nand-ecc-strength = <4>;
++		nand-ecc-step-size = <512>;
++		nand-bus-width = <8>;
++
++		partitions {
++			compatible = "qcom,smem-part";
++
++			partition-0-appsblenv {
++				label = "0:appsblenv";
++
++				nvmem-layout {
++					compatible = "u-boot,env";
++					env-size = <0x40000>;
++
++					macaddr_appsblenv_ethaddr: ethaddr {
++						#nvmem-cell-cells = <1>;
++					};
++				};
++			};
++		};
++	};
++};
++
++&uniphy0 {
++	status = "okay";
++
++	assigned-clocks = <&uniphy0 UNIPHY_CLK_REF>;
++	assigned-clock-rates = <UNIPHY_REFCLK_50MHZ>;
++};
++
++&gmac0 {
++	status = "okay";
++
++	nvmem-cells = <&macaddr_appsblenv_ethaddr 0>;
++	nvmem-cell-names = "mac-address";
++};
++
++&gmac1 {
++	status = "okay";
++
++	label = "wan";
++	nvmem-cells = <&macaddr_appsblenv_ethaddr 2>;
++	nvmem-cell-names = "mac-address";
++
++	phy-handle = <&rtl8221b>;
++	phy-mode = "2500base-x";
++};
++
++&mdio0 {
++	status = "okay";
++};
++
++&ge_phy {
++	qcom,dac-preset-short-cable;
++};
++
++&mdio1 {
++	status = "okay";
++
++	pinctrl-0 = <&mdio1_pins>, <&switch_reset_pins>;
++	pinctrl-names = "default";
++	reset-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
++
++	qca8337_0: ethernet-phy@0 {
++		reg = <0>;
++	};
++
++	qca8337_1: ethernet-phy@1 {
++		reg = <1>;
++	};
++
++	qca8337_2: ethernet-phy@2 {
++		reg = <2>;
++	};
++
++	qca8337_3: ethernet-phy@3 {
++		reg = <3>;
++	};
++
++	qca8337_4: ethernet-phy@4 {
++		reg = <4>;
++	};
++
++	rtl8221b: ethernet-phy@5 {
++		compatible = "ethernet-phy-id001c.c849";
++		reg = <5>;
++		reset-assert-us = <100000>;
++		reset-gpios = <&tlmm 18 GPIO_ACTIVE_LOW>;
++	};
++
++	ethernet-switch@18 {
++		compatible = "qca,qca8337";
++		reg = <0x18>;
++
++		ethernet-ports {
++			#address-cells = <1>;
++			#size-cells = <0>;
++
++			ethernet-port@1 {
++				reg = <1>;
++				label = "lan1";
++				phy-handle = <&qca8337_0>;
++
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						color = <LED_COLOR_ID_GREEN>;
++						function = LED_FUNCTION_LAN;
++						default-state = "keep";
++					};
++				};
++			};
++
++			ethernet-port@2 {
++				reg = <2>;
++				label = "lan2";
++				phy-handle = <&qca8337_1>;
++
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						color = <LED_COLOR_ID_GREEN>;
++						function = LED_FUNCTION_LAN;
++						default-state = "keep";
++					};
++				};
++			};
++
++			ethernet-port@3 {
++				reg = <3>;
++				label = "lan3";
++				phy-handle = <&qca8337_2>;
++
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						color = <LED_COLOR_ID_GREEN>;
++						function = LED_FUNCTION_LAN;
++						default-state = "keep";
++					};
++				};
++			};
++
++			ethernet-port@4 {
++				reg = <4>;
++				label = "lan4";
++				phy-handle = <&qca8337_3>;
++
++				leds {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					led@0 {
++						reg = <0>;
++						color = <LED_COLOR_ID_GREEN>;
++						function = LED_FUNCTION_LAN;
++						default-state = "keep";
++					};
++				};
++			};
++
++			ethernet-port@5 {
++				reg = <5>;
++				phy-handle = <&qca8337_4>;
++				phy-mode = "gmii";
++				ethernet = <&gmac0>;
++			};
++		};
++	};
++};
++
++&tlmm {
++	button_pins: button-state {
++		key-pullup-pins {
++			pins = "gpio12", "gpio19", "gpio38";
++			function = "gpio";
++			drive-strength = <8>;
++			bias-pull-up;
++		};
++
++		key-pulldown-pins {
++			pins = "gpio44", "gpio45";
++			function = "gpio";
++			drive-strength = <8>;
++			bias-pull-down;
++		};
++	};
++
++	led_pins: led-state {
++		pins = "gpio13", "gpio23", "gpio24",
++		       "gpio25", "gpio26", "gpio28";
++		function = "gpio";
++		drive-strength = <8>;
++		bias-pull-down;
++	};
++
++	mdio1_pins: mdio-state {
++		mdc-pins {
++			pins = "gpio36";
++			function = "mdc";
++			drive-strength = <8>;
++			bias-pull-up;
++		};
++
++		mdio-pins {
++			pins = "gpio37";
++			function = "mdio";
++			drive-strength = <8>;
++			bias-pull-up;
++		};
++	};
++
++	qpic_pins: qpic-state {
++		clock-pins {
++			pins = "gpio9";
++			function = "qspi_clk";
++			drive-strength = <8>;
++			bias-disable;
++		};
++
++		cs-pins {
++			pins = "gpio8";
++			function = "qspi_cs";
++			drive-strength = <8>;
++			bias-disable;
++		};
++
++		data-pins {
++			pins = "gpio4", "gpio5", "gpio6", "gpio7";
++			function = "qspi_data";
++			drive-strength = <8>;
++			bias-disable;
++		};
++	};
++
++	serial_0_pins: uart0-state {
++		pins = "gpio20", "gpio21";
++		function = "blsp0_uart0";
++		bias-disable;
++	};
++
++	switch_reset_pins: switch-reset-state {
++		pins = "gpio39";
++		function = "gpio";
++		drive-strength = <2>;
++		bias-pull-up;
++	};
++};
++
++&pcie0_phy {
++	status = "okay";
++};
++
++&pcie0 {
++	status = "okay";
++
++	perst-gpios = <&tlmm 15 GPIO_ACTIVE_LOW>;
++
++	pcie@0 {
++		wifi@0,0 {
++			status = "okay";
++
++			/* QCN9074: ath11k lacks DT compatible for PCI cards */
++			compatible = "pci17cb,1104";
++			reg = <0x00010000 0 0 0 0>;
++
++			qcom,calibration-variant = "IODATA-WN-DAX5400QR";
++
++			ieee80211-freq-limit = <5150000 5730000>;
++		};
++	};
++};
++
++&q6v5_wcss {
++	firmware-name = "ath11k/IPQ5018/hw1.0/q6_fw.mdt",
++			"ath11k/IPQ5018/hw1.0/m3_fw.mdt";
++};
++
++&wifi {
++	status = "okay";
++
++	qcom,rproc = <&q6v5_wcss>;
++	qcom,calibration-variant = "IODATA-WN-DAX5400QR";
++	qcom,ath11k-fw-memory-mode = <1>;
++
++	ieee80211-freq-limit = <2400000 2483000>;
++};
+diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
+index 1f4fb5b..6efdc54 100644
+--- a/target/linux/qualcommax/image/ipq50xx.mk
++++ b/target/linux/qualcommax/image/ipq50xx.mk
+@@ -550,6 +550,25 @@ define Device/iodata_wn-dax3000gr
+ endef
+ TARGET_DEVICES += iodata_wn-dax3000gr
+ 
++define Device/iodata_wn-dax5400qr
++	$(call Device/FitImageLzma)
++	DEVICE_VENDOR := I-O DATA
++	DEVICE_MODEL := WN-DAX5400QR
++	DEVICE_DTS_CONFIG := config@mp03.1
++	SOC := ipq5018
++	KERNEL_IN_UBI := 1
++	BLOCKSIZE := 128k
++	PAGESIZE := 2048
++	IMAGE_SIZE := 52480k
++	NAND_SIZE := 128m
++	IMAGES += factory.bin
++	IMAGE/factory.bin := append-ubi | qsdk-ipq-factory-nand | \
++		mstc-header 4.04(XZC.1)b90 0x480
++	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 ath11k-firmware-qcn9074 \
++		ipq-wifi-iodata_wn-dax5400qr kmod-ath11k-pci kmod-phy-realtek
++endef
++TARGET_DEVICES += iodata_wn-dax5400qr
++
+ define Device/linksys_ipq50xx_mx_base
+ 	$(call Device/FitImageLzma)
+ 	DEVICE_VENDOR := Linksys
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
+index dfb3612..3a0722b 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
+@@ -31,6 +31,12 @@ h3c,magic-bx54-eu)
+ 	ucidef_set_led_netdev "wlan2g" "WLAN2G" "blue:wlan-2ghz" "phy0-ap0" "link tx rx"
+ 	ucidef_set_led_netdev "wlan5g" "WLAN5G" "blue:wlan-5ghz" "phy1-ap0" "link tx rx"
+ 	;;
++iodata,wn-dax5400qr)
++	ucidef_set_led_netdev "lan1" "LAN1" "90000.mdio-1:00:green:lan" "lan1" "tx rx link_10 link_100 link_1000"
++	ucidef_set_led_netdev "lan2" "LAN2" "90000.mdio-1:01:green:lan" "lan2" "tx rx link_10 link_100 link_1000"
++	ucidef_set_led_netdev "lan3" "LAN3" "90000.mdio-1:02:green:lan" "lan3" "tx rx link_10 link_100 link_1000"
++	ucidef_set_led_netdev "lan4" "LAN4" "90000.mdio-1:03:green:lan" "lan4" "tx rx link_10 link_100 link_1000"
++	;;
+ linksys,mr5500)
+ 	ucidef_set_led_netdev "lan1-port-link" "LAN1-PORT-LINK" "90000.mdio-1:00:green:lan" "lan1" "link_10 link_100 link_1000"
+ 	ucidef_set_led_netdev "lan1-port-activity" "LAN1-PORT-ACTIVITY" "90000.mdio-1:00:amber:lan" "lan1" "tx rx"
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
+index 013d0c7..4ad54c6 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
+@@ -10,6 +10,7 @@ ipq50xx_setup_interfaces()
+ 	elecom,wrc-x3000gs2|\
+ 	elecom,wrc-x3000gst2|\
+ 	iodata,wn-dax3000gr|\
++	iodata,wn-dax5400qr|\
+ 	linksys,mr2000|\
+ 	linksys,mr5500|\
+ 	tplink,archer-ax53-v2|\
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
+index b37baba..0eb560a 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
+@@ -41,6 +41,7 @@ case "$FIRMWARE" in
+ 	elecom,wrc-x3000gs2|\
+ 	elecom,wrc-x3000gst2|\
+ 	iodata,wn-dax3000gr|\
++	iodata,wn-dax5400qr|\
+ 	zyxel,scr50axe)
+ 		caldata_extract "0:art" 0x1000 0x20000
+ 		wlan_mac=$(mtd_get_mac_ascii 0:appsblenv wifi0)
+@@ -323,6 +324,12 @@ case "$FIRMWARE" in
+ 	;;
+ "ath11k/QCN9074/hw1.0/cal-pci-0000:01:00.0.bin")
+ 	case "$board" in
++	iodata,wn-dax5400qr)
++		caldata_extract "0:art" 0x26800 0x20000
++		wlan_mac=$(mtd_get_mac_ascii 0:appsblenv wifi1)
++		ath11k_patch_mac $wlan_mac 0
++		ath11k_set_macflag
++		;;
+ 	h3c,magic-bx54-eu|\
+ 	h3c,magic-nx54)
+ 		caldata_extract "0:art" 0x26800 0x20000
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+index aff4be2..1012649 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
++++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+@@ -434,10 +434,11 @@ platform_do_upgrade() {
+ 	cmcc,rax3000q|\
+ 	elecom,wrc-x3000gs2|\
+ 	elecom,wrc-x3000gst2|\
+-	iodata,wn-dax3000gr)
++	iodata,wn-dax3000gr|\
++	iodata,wn-dax5400qr)
+ 		local delay
+ 
+-		delay=$(fw_printenv bootdelay)
++		delay=$(fw_printenv -n bootdelay)
+ 		[ -z "$delay" ] || [ "$delay" -eq "0" ] && \
+ 			fw_setenv bootdelay 3
+ 

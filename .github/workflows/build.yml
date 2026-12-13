@@ -1,0 +1,124 @@
+name: Build OpenWrt for WN-DAX5400QR
+
+on:
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if this upstream revision was already built"
+        type: boolean
+        default: false
+  schedule:
+    # Weekly check for upstream updates (Mon 03:17 JST)
+    - cron: "17 18 * * 0"
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM_REPO: https://github.com/kuncy7/openwrt-nss-edma.git
+  UPSTREAM_BRANCH: c3po-tag-8021q
+  TZ: Asia/Tokyo
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve upstream revision and decide whether to build
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          UPSTREAM_SHA=$(git ls-remote "$UPSTREAM_REPO" "refs/heads/$UPSTREAM_BRANCH" | cut -f1)
+          test -n "$UPSTREAM_SHA"
+          INPUT_HASH=$(cat patches/*.patch seed.config | sha256sum | cut -c1-12)
+          TAG="build-${UPSTREAM_SHA:0:12}-${INPUT_HASH}"
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.force }}" != "true" ] && gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Already built: $TAG (skipping)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Free disk space
+        if: steps.plan.outputs.skip != 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Install build dependencies
+        if: steps.plan.outputs.skip != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk \
+            gcc-multilib g++-multilib gettext git libncurses-dev libssl-dev \
+            python3-setuptools rsync swig unzip zlib1g-dev file wget curl \
+            python3 libelf-dev ccache
+
+      - name: Clone upstream and apply board patch
+        if: steps.plan.outputs.skip != 'true'
+        run: |
+          git clone --depth 1 -b "$UPSTREAM_BRANCH" "$UPSTREAM_REPO" openwrt
+          cd openwrt
+          git checkout -q "${{ steps.plan.outputs.upstream_sha }}" || true
+          for p in ../patches/*.patch; do git apply "$p"; done
+          git status --porcelain | head -20
+
+      - name: Restore ccache
+        if: steps.plan.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ steps.plan.outputs.upstream_sha }}-${{ hashFiles('seed.config', 'patches/*.patch') }}
+          restore-keys: |
+            ccache-
+
+      - name: Restore download cache
+        if: steps.plan.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: dl-${{ steps.plan.outputs.upstream_sha }}
+          restore-keys: |
+            dl-
+
+      - name: Configure and build
+        if: steps.plan.outputs.skip != 'true'
+        working-directory: openwrt
+        env:
+          CCACHE_DIR: /home/runner/.ccache
+        run: |
+          set -euo pipefail
+          ccache -M 5G
+          ccache -z
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cp ../seed.config .config
+          echo "CONFIG_CCACHE=y" >> .config
+          make defconfig
+          make download -j8
+          make -j"$(nproc)" || make -j1 V=s
+          ccache -s
+          ls -la bin/targets/qualcommax/ipq50xx/
+          df -h /
+
+      - name: Publish release
+        if: steps.plan.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd openwrt/bin/targets/qualcommax/ipq50xx
+          TAG="${{ steps.plan.outputs.tag }}"
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "WN-DAX5400QR OpenWrt (NSS) $TAG" \
+            --notes "Upstream: kuncy7/openwrt-nss-edma@${{ steps.plan.outputs.upstream_sha }} ($UPSTREAM_BRANCH) + WN-DAX5400QR board patch (musashino205). Built by GitHub Actions." \
+            *sysupgrade.bin *factory.bin *initramfs*.itb sha256sums config.buildinfo
