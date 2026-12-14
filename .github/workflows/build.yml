@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: openwrt-build
+  cancel-in-progress: false
+
 env:
   UPSTREAM_REPO: https://github.com/kuncy7/openwrt-nss-edma.git
   UPSTREAM_BRANCH: c3po-tag-8021q
@@ -117,6 +121,10 @@ jobs:
           set -euo pipefail
           cd openwrt/bin/targets/qualcommax/ipq50xx
           TAG="${{ steps.plan.outputs.tag }}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; skipping publish."
+            exit 0
+          fi
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --title "WN-DAX5400QR OpenWrt (NSS) $TAG" \
