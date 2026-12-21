@@ -536,7 +536,7 @@ index 1f4fb5b..6efdc54 100644
 +	IMAGES += factory.bin
 +	IMAGE/factory.bin := append-ubi | qsdk-ipq-factory-nand | \
 +		mstc-header 4.04(XZC.1)b90 0x480
-+	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 ath11k-firmware-qcn9074 \
++	DEVICE_PACKAGES := ath11k-firmware-ipq5018 ath11k-firmware-qcn9074 \
 +		ipq-wifi-iodata_wn-dax5400qr kmod-ath11k-pci kmod-phy-realtek
 +endef
 +TARGET_DEVICES += iodata_wn-dax5400qr

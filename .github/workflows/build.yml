@@ -38,7 +38,7 @@ jobs:
           set -euo pipefail
           UPSTREAM_SHA=$(git ls-remote "$UPSTREAM_REPO" "refs/heads/$UPSTREAM_BRANCH" | cut -f1)
           test -n "$UPSTREAM_SHA"
-          INPUT_HASH=$(cat patches/*.patch seed.config | sha256sum | cut -c1-12)
+          INPUT_HASH=$(cat patches/*.patch seed.config files/* | sha256sum | cut -c1-12)
           TAG="build-${UPSTREAM_SHA:0:12}-${INPUT_HASH}"
           echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -73,6 +73,8 @@ jobs:
           cd openwrt
           git checkout -q "${{ steps.plan.outputs.upstream_sha }}" || true
           for p in ../patches/*.patch; do git apply "$p"; done
+          mkdir -p package/firmware/ipq-wifi/files
+          cp ../files/board-iodata_wn-dax5400qr.* package/firmware/ipq-wifi/files/
           git status --porcelain | head -20
 
       - name: Restore ccache
